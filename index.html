@@ -110,6 +110,23 @@ details.box textarea{width:100%;border:1px solid var(--line);border-radius:10px;
 #lines .tag{display:block;background:none;border:0;border-radius:0;margin:0;font-size:12px;color:var(--mute);padding:6px 4px 2px;line-height:1.5}
 #lines .tag.big{color:var(--acc);font-weight:600;font-size:13px;padding-top:12px}
 #lines .tag.sub{padding-left:16px}
+/* 交叉询问 / 选择题区块：左侧色条 + 缩进（证言 st、套话 pr、圆场 ex、惩罚 pu、特殊出示 ps、选择题 ch / 选项分支 op） */
+#lines .z{--zc:var(--line);--zx:2px;border-radius:0;background-image:linear-gradient(var(--zc),var(--zc));background-repeat:no-repeat;background-position:var(--zx) 0;background-size:3px 100%;padding-left:calc(var(--zx) + 11px)!important}
+#lines .ln.z:active{background-color:var(--card)}
+#lines .z-lp{--zc:var(--acc-bg)}
+#lines .z-st{--zc:var(--acc)}
+#lines .tag.z-st{color:var(--acc)}
+#lines .z-pr{--zc:var(--sup);--zx:16px}
+#lines .tag.z-pr{color:var(--sup);font-weight:600}
+#lines .z-ex{--zc:var(--warn);--zx:16px}
+#lines .tag.z-ex{color:var(--warn);font-weight:600}
+#lines .z-pu{--zc:var(--bad);--zx:16px}
+#lines .tag.z-pu{color:var(--bad);font-weight:600}
+#lines .z-ps{--zc:var(--ok);--zx:16px}
+#lines .tag.z-ps{color:var(--ok);font-weight:600}
+#lines .z-ch{--zc:var(--org)}
+#lines .tag.z-ch{color:var(--org)}
+#lines .z-op{--zc:var(--org);--zx:16px}
 .ln{display:grid;grid-template-columns:4.4em minmax(0,1fr);gap:8px;padding:8px 8px;border-radius:10px;width:100%;text-align:left;background:transparent;border:0;align-items:start}
 .ln:active{background:var(--card)}
 .ln .sp{font-size:13px;font-weight:700;padding-top:2px;overflow-wrap:anywhere}
@@ -453,21 +470,49 @@ function isLineSlot(json,parts){
   const arr=getAt(json,parts.slice(0,-2));if(!Array.isArray(arr))return false;const o=arr[+idx];
   if(!o||typeof o!=='object'||Array.isArray(o)||'label' in o)return false;if(parts.at(-3)==='statements')return false;
   return o.t==='line'||o.t==='caption'||(!o.t&&('speaker' in o||'from' in o))}
+/* 交叉询问 / 选择题内部的「区块」：用于手机上的左侧色条与缩进 */
+function zoneOf(a){
+  if(a[0]==='loops'){if(a.includes('excuse'))return 'ex';if(a.includes('punish'))return 'pu';if(a.includes('probe'))return 'pr';
+    if(a.includes('presentSpecial'))return 'ps';if(a[2]==='statements')return 'st';return 'lp'}
+  if(a[0]==='choices')return a[2]==='options'&&a.length>4?'op':'ch';
+  return ''}
 function flatten(json){
   const out=[];const label=labeler(json);
-  (function walk(v,parts,key,parent){
+  const own=(o,k)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.prototype.hasOwnProperty.call(o,k);
+  const REF={loop:'loops',choice:'choices'};
+  /* 先找出剧情段落（segments）里引用到、且真实存在的 loops / choices（含它们内部再引用的），按游玩顺序内联展开 */
+  const refd={loops:new Set(),choices:new Set()};
+  (function scan(v){if(Array.isArray(v))return v.forEach(scan);if(!v||typeof v!=='object')return;
+    const top=REF[v.t];if(top&&typeof v.id==='string'&&own(json[top],v.id)&&!refd[top].has(v.id)){refd[top].add(v.id);scan(json[top][v.id])}
+    for(const [a,x] of Object.entries(v))if(a!=='_comment'&&a!=='_sectionNotes')scan(x)})(json.segments);
+  const inlined={loops:new Set(),choices:new Set()};/* inlinedLoops / inlinedChoices */
+  const kaneName=S.idName.kane||'';
+  (function walk(v,parts,key,parent,gs){
     if(typeof v==='string'){if(SKIP.has(key)||!CJK.test(v))return;
-      const e={p:ptr(parts),x:v};
+      const e={p:ptr(parts),x:v};if(gs!=null)e._g=gs;
       if(parent&&typeof parent==='object'&&!Array.isArray(parent)){e.o=1;
-        const sp=parent.speaker||(parent.from?fromName(parent.from):'');if(sp)e.s=sp;if(parent.inner)e.i=1;
+        let sp=parent.speaker||(parent.from?fromName(parent.from):'');
+        /* 证言没写 speaker 时，游戏默认是审讯官（people 里的 kane）；只用于显示，不写回 JSON */
+        if(!sp&&parts.at(-3)==='statements'&&key==='text')sp=kaneName;
+        if(sp)e.s=sp;if(parent.inner)e.i=1;
         if(typeof parent._note==='string'&&parent._note)e.n=parent._note;
         if(isLineSlot(json,parts))e.ins=1}
       out.push(e);return}
-    if(v&&typeof v==='object'&&parts.length){const m=label(v,parts);if(m)out.push({p:ptr(parts),m})}
-    if(Array.isArray(v))v.forEach((x,i)=>walk(x,[...parts,String(i)],key,v));
-    else if(v&&typeof v==='object')for(const [a,b] of Object.entries(v))if(a!=='_comment'&&a!=='_sectionNotes')walk(b,[...parts,a],a,v);
-  })(json,[],'',null);
-  for(const e of out){const a=parsePtr(e.p);e.k=a.at(-1);const g=a.slice(0,a.length>2||(e.x==null&&a.length>1)?2:1);
+    if(v&&typeof v==='object'&&parts.length){const m=label(v,parts);if(m){const e={p:ptr(parts),m};if(gs!=null)e._g=gs;out.push(e)}}
+    if(Array.isArray(v))v.forEach((x,i)=>walk(x,[...parts,String(i)],key,v,gs));
+    else if(v&&typeof v==='object'){
+      for(const [a,b] of Object.entries(v)){if(a==='_comment'||a==='_sectionNotes')continue;
+        /* 顶层 loops / choices：已在剧情里内联过的跳过，孤立的照旧输出 */
+        if(parts.length===1&&refd[parts[0]]&&refd[parts[0]].has(a))continue;
+        walk(b,[...parts,a],a,v,gs)}
+      const top=REF[v.t];
+      if(top&&typeof v.id==='string'&&refd[top].has(v.id)&&!inlined[top].has(v.id)){
+        const seg=gs!=null?gs:parts[0]==='segments'?parts[1]:null;
+        inlined[top].add(v.id);walk(json[top][v.id],[top,v.id],v.id,json[top],seg)}}
+  })(json,[],'',null,null);
+  for(const e of out){const a=parsePtr(e.p);e.k=a.at(-1);const z=zoneOf(a);if(z)e.z=z;
+    if(e._g!=null){e.g=segName(e._g);delete e._g;continue}
+    const g=a.slice(0,a.length>2||(e.x==null&&a.length>1)?2:1);
     e.g=g[0]==='segments'&&g[1]?segName(g[1]):TOP[g[0]]?TOP[g[0]](g[1]):g.map(x=>/^\d+$/.test(x)?'#'+(+x+1):x).join(' / ')}
   return out}
 function collectSpeakers(){const freq=new Map();
@@ -620,14 +665,14 @@ function renderScript(){
   items.forEach((e,idx)=>{
     if(S.grp&&e.g!==S.grp)return;
     if(e.x==null){if(q)return;if(e.g!==last){html+=`<div class="grp">${esc(e.g)}</div>`;last=e.g}
-      html+=`<div class="tag${e.m.startsWith('↳')?' sub':/^(⚔|❓|证言|选项|🔍 放大找茬 ·)/.test(e.m)?' big':''}">${esc(e.m)}</div>`;return}
+      html+=`<div class="tag${e.m.startsWith('↳')?' sub':/^(⚔|❓|证言|选项|🔍 放大找茬 ·)/.test(e.m)?' big':''}${e.z?' z z-'+e.z:''}">${esc(e.m)}</div>`;return}
     if(q&&!(e.x.includes(q)||(e.s||'').includes(q)||(e.n||'').includes(q)))return;
     if(e.g!==last){html+=`<div class="grp">${esc(e.g)}</div>`;last=e.g}n++;
     const ed=live(editId(S.act,e.p),e),nt=live(noteId(S.act,e.p),e);
     if(S.editIdx===idx){html+=`<div class="edit-wrap">${lineCard('ed:'+idx,0,editModel(idx),{orig:ed?e.x:''})}<div class="row" style="margin-top:4px">${e.ins?`<button class="btn sm sup" data-a2="insafter" data-idx="${idx}">在后面加台词</button>`:''}<span class="grow"></span><button class="btn sm ghost" data-a2="close">收起</button></div></div>`}
     else{const sp=ed?ed.neuSpeaker:e.s,tx=ed?ed.neu:e.x,inner=ed?ed.neuInner:e.i,nv=nt?nt.body:(e.n||'');
       const cf=(ed&&ed.st==='conflict')||(nt&&nt.st==='conflict');
-      html+=`<button class="ln${inner?' inner':''}" data-ln="${idx}"><span class="sp" style="color:${color(sp)}">${esc(sp||'')}${!sp&&e.k!=='text'?`<span class="k">${esc(e.k)}</span>`:''}</span><span class="tx">${fmtTx(tx)}${ed?'<i class="mk">已改</i>':''}${nt?'<i class="mk">注</i>':''}${cf?'<i class="mk cf">冲突</i>':''}${nv?`<span class="nb">注：${esc(nv)}</span>`:''}</span></button>`}
+      html+=`<button class="ln${inner?' inner':''}${e.z?' z z-'+e.z:''}" data-ln="${idx}"><span class="sp" style="color:${color(sp)}">${esc(sp||'')}${!sp&&e.k!=='text'?`<span class="k">${esc(e.k)}</span>`:''}</span><span class="tx">${fmtTx(tx)}${ed?'<i class="mk">已改</i>':''}${nt?'<i class="mk">注</i>':''}${cf?'<i class="mk cf">冲突</i>':''}${nv?`<span class="nb">注：${esc(nv)}</span>`:''}</span></button>`}
     for(const [id,it] of insertsAt(e.p))html+=`<div class="ins"><div class="meta">新增台词 · 待同步${it.st==='conflict'?' · ⚠️冲突':''} <button class="btn sm ghost bad" data-a2="delins" data-id="${esc(id)}" style="min-height:30px">删掉这组</button></div>${flowHTML('ins:'+id,it.blocks)}</div>`;
   });
   box.innerHTML=n?html:`<div class="empty">没有找到匹配的台词</div>`;
