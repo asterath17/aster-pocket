@@ -35,7 +35,9 @@ header{position:sticky;top:0;z-index:5;background:var(--bg);padding:calc(8px + e
 header h1{margin:0;font-size:19px;line-height:1.2;white-space:nowrap}
 header h1 b{color:var(--acc)}
 header p{margin:0;color:var(--mute);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
-#theme{border:1px solid var(--line);background:var(--card);border-radius:10px;min-width:40px;min-height:36px;font-size:16px}
+#theme,.hb{border:1px solid var(--line);background:var(--card);border-radius:10px;min-width:40px;min-height:36px;font-size:16px;flex:none}
+.hb{font-size:19px;line-height:1;padding:0 6px;font-weight:700}
+.hb[disabled]{opacity:.35}
 main{max-width:760px;margin:0 auto;padding:12px 12px calc(110px + env(safe-area-inset-bottom))}
 body.editing main{padding-bottom:calc(160px + env(safe-area-inset-bottom))}
 nav.tabs{position:fixed;left:0;right:0;bottom:0;z-index:6;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
@@ -139,6 +141,12 @@ details.box textarea{width:100%;border:1px solid var(--line);border-radius:10px;
 .ins{margin:2px 0 8px 1.2em;padding-left:8px;border-left:2px dashed var(--acc)}
 .ins .meta{margin:2px 0 4px}
 .edit-wrap{margin:4px 0 10px}
+/* 已标删的原句：紧凑、低饱和，同步前可恢复 */
+.dl{display:flex;align-items:center;gap:8px;padding:3px 8px;border-radius:10px;opacity:.62;font-size:13px;color:var(--mute)}
+.dl .sp{flex:none;max-width:5em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700}
+.dl s{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dl .dm{flex:none;font-size:11px;color:var(--bad)}
+.dl .btn{flex:none;min-height:30px;opacity:1}
 /* inbox */
 .quick textarea{width:100%;min-height:100px;border:0;background:transparent;resize:vertical;font-size:17px;line-height:1.6;padding:0;outline:none}
 .list{display:grid;gap:8px}
@@ -176,6 +184,8 @@ body.editing #tb{display:block}
 #tb .tools button{flex:none;min-height:40px;min-width:44px;padding:0 9px;border-radius:10px;border:1px solid var(--line);background:var(--bg);font-size:14px;font-weight:600}
 #tb .tools button.o{color:var(--org)}#tb .tools button.r{color:var(--red)}
 #tb .tools button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+#tb .tools button[disabled]{opacity:.35}
+#tb .tools button[data-t=undo],#tb .tools button[data-t=redo]{font-size:17px;min-width:40px;padding:0 6px}
 #tb .tools .done{margin-left:auto;background:var(--acc);color:var(--accink);border-color:var(--acc)}
 /* sheet */
 .sheet{position:fixed;inset:0;z-index:20;background:rgba(10,8,14,.5);display:flex;align-items:flex-end;justify-content:center}
@@ -193,6 +203,8 @@ body.editing #tb{display:block}
 <header>
   <h1>Aster <b>随身本</b></h1>
   <p id="sub">正在打开本机存储……</p>
+  <button id="undo" class="hb" aria-label="撤销" title="撤销（Ctrl+Z）" disabled>↶</button>
+  <button id="redo" class="hb" aria-label="重做" title="重做（Ctrl+Shift+Z / Ctrl+Y）" disabled>↷</button>
   <button id="theme" aria-label="切换暖纸白 / 暗夜灰">🌙</button>
 </header>
 
@@ -280,6 +292,8 @@ body.editing #tb{display:block}
 <div id="tb" aria-label="编辑工具栏">
   <div class="chips" id="chips"></div>
   <div class="tools">
+    <button data-t="undo" aria-label="撤销" title="撤销">↶</button>
+    <button data-t="redo" aria-label="重做" title="重做">↷</button>
     <button data-t="inner" title="内心独白（自动加全角括号）">内心</button>
     <button data-t="o" class="o" title="橙色重点">[[橙]]</button>
     <button data-t="r" class="r" title="红色重点">{{红}}</button>
@@ -312,7 +326,7 @@ const IDEAS_PATH=DRAFT_DIR+'/_mobile_ideas.json';
 const CHARS_PATH=DRAFT_DIR+'/_characters_config.json';
 const SERVER_SRC='tools/script-editor/server.mjs';
 const DEF_REPO='asterath17/Project-Aster',PREF_BRANCH='backup/2026-12-16';
-const KIND={idea:'灵感',edit:'改写',note:'备注',lines:'新台词'};
+const KIND={idea:'灵感',edit:'改写',note:'备注',lines:'新台词',del:'删除'};
 const CLUE_ACT=[['add','📥 收录线索'],['update','🔄 更新备注'],['present','📎 出示证据'],['unlock','🔓 解锁新证']];
 const NARR='旁白';
 
@@ -424,6 +438,70 @@ function saveDraft(id,ms){schedule('draft:'+id,()=>S.drafts.get(id)||null,ms)}
 addEventListener('pagehide',()=>{for(const k of Object.keys(W.t))if(W.t[k]){clearTimeout(W.t[k]);W.t[k]=null;const [kind,id]=[k.slice(0,k.indexOf(':')),k.slice(k.indexOf(':')+1)];
   const v=kind==='item'?S.items.get(id):kind==='draft'?S.drafts.get(id):null;v==null?KV.del(k):KV.set(k,v)}});
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')dispatchEvent(new Event('pagehide'))});
+
+/* ======================================================================
+   撤销 / 重做（纯内存，最多 50 步；不写进 IndexedDB）
+   - 每一步只记「这一步真正改到的条目 / 草稿」改前、改后的 JSON 字符串，撤销时只动这些键，不碰别的。
+   - 同一个输入框（同一 mk）800ms 内的连续输入合并成一步；离散操作立即成为独立一步。
+   - scope：script＝改剧本（S.items 中非灵感条目），draft＝新章节（S.drafts）
+   ====================================================================== */
+const H={u:[],r:[],pend:null,mk:null,lt:0,tm:null,MAX:50,GAP:800};
+function hSnap(scope){const m=new Map();
+  if(scope==='script'){for(const [id,it] of S.items)if(it.kind!=='idea')m.set('item:'+id,JSON.stringify(it))}
+  else for(const [id,d] of S.drafts)m.set('draft:'+id,JSON.stringify(d));
+  return m}
+const hUi=()=>({view:S.view,act:S.act,draftId:S.draftId,scene:S.scene});
+const scopeOf=key=>key==='d'?'draft':'script';
+/* 在修改数据「之前」调用 */
+function hRec(scope,mk){const now=Date.now();
+  if(mk&&H.pend&&H.pend.scope===scope&&H.mk===mk&&now-H.lt<H.GAP){H.lt=now;hArm(H.GAP);return}
+  hSeal();H.pend={scope,before:hSnap(scope),ui:hUi()};H.mk=mk||null;H.lt=now;hArm(mk?H.GAP:0);hBtns()}
+function hArm(ms){clearTimeout(H.tm);H.tm=setTimeout(hSeal,ms)}
+/* 让下一次输入另起一步（工具栏插标记 / 换行等） */
+function hBreak(){hSeal()}
+function hSeal(){clearTimeout(H.tm);H.tm=null;const p=H.pend;if(!p)return;H.pend=null;H.mk=null;
+  const after=hSnap(p.scope),ch=[];
+  for(const [k,b] of p.before){const a=after.has(k)?after.get(k):null;if(a!==b)ch.push({k,b,a})}
+  for(const [k,a] of after)if(!p.before.has(k))ch.push({k,b:null,a});
+  if(ch.length){H.u.push({scope:p.scope,ch,ui:p.ui,ui2:hUi()});if(H.u.length>H.MAX)H.u.shift();H.r.length=0}
+  hBtns()}
+function hClear(){clearTimeout(H.tm);H.tm=null;H.pend=null;H.mk=null;H.u.length=0;H.r.length=0;hBtns()}
+function hBtns(){const u=!(H.u.length||H.pend),r=!H.r.length;
+  for(const b of document.querySelectorAll('#undo,#tb [data-t=undo]'))b.disabled=u;
+  for(const b of document.querySelectorAll('#redo,#tb [data-t=redo]'))b.disabled=r}
+function hApply(e,undo){
+  for(const c of e.ch){const v=undo?c.b:c.a,i=c.k.indexOf(':'),kind=c.k.slice(0,i),id=c.k.slice(i+1);
+    const map=kind==='item'?S.items:S.drafts;
+    if(v==null)map.delete(id);else map.set(id,JSON.parse(v));
+    /* 立刻落盘：读的是内存里的最新值；被删掉的键会 KV.del */
+    if(kind==='item')schedule('item:'+id,()=>S.items.get(id)||null,10);else saveDraft(id,10)}}
+function hShow(e,ui,msg){
+  const f=S.focus?{key:S.focus.key,idx:S.focus.idx,f:(S.focus.ta&&S.focus.ta.dataset&&S.focus.ta.dataset.f)||'text'}:null;
+  S.more=null;let want=S.view;
+  if(e.scope==='script'){if(ui.act&&S.acts[ui.act]&&ui.act!==S.act){S.act=ui.act;S.grp='';S.editIdx=null;ls.set('aster_m_act',S.act)}
+    if(S.view!=='inbox')want='script'}
+  else{S.draftId=ui.draftId&&S.drafts.has(ui.draftId)?ui.draftId:S.drafts.has(S.draftId)?S.draftId:null;S.scene=ui.scene||0;
+    ls.set('aster_m_draft',S.draftId);ls.set('aster_m_scene',S.scene);if(S.view!=='inbox')want='write'}
+  if(want!==S.view)location.hash='#'+want;
+  else if(S.view==='inbox')renderInbox();
+  else{const sameCard=f&&(e.scope==='script')===(f.key!=='d');rerender();
+    if(sameCard&&document.querySelector(`[data-k="${f.key}"][data-i="${f.idx}"][data-f="${f.f}"]`))focusAt(f.key,f.idx,f.f);else stopEditing()}
+  updateBadge();hBtns();toast(msg)}
+function hUndo(){hSeal();const e=H.u.pop();if(!e){toast('没有可撤销的操作');hBtns();return}hApply(e,true);H.r.push(e);hShow(e,e.ui,'已撤销')}
+function hRedo(){hSeal();const e=H.r.pop();if(!e){toast('没有可重做的操作');hBtns();return}hApply(e,false);H.u.push(e);hShow(e,e.ui2,'已重做')}
+$('#undo').addEventListener('click',hUndo);$('#redo').addEventListener('click',hRedo);
+/* 点按钮时不让输入框失焦（键盘不收起） */
+for(const id of ['#undo','#redo'])$(id).addEventListener('mousedown',e=>e.preventDefault());
+/* 外接键盘：编辑区内的 Ctrl/Cmd+Z、Ctrl/Cmd+Shift+Z、Ctrl+Y 走应用级撤销，避免和原生输入框撤销打架 */
+const inAppEditor=t=>!!(t&&t.closest&&t.closest('#writeBody,#lines'));
+const isField=t=>!!(t&&/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+document.addEventListener('keydown',e=>{if(!(e.ctrlKey||e.metaKey)||e.altKey)return;const k=(e.key||'').toLowerCase();
+  const redo=(k==='z'&&e.shiftKey)||(k==='y'&&e.ctrlKey&&!e.shiftKey),undo=k==='z'&&!e.shiftKey;if(!undo&&!redo)return;
+  if(!$('#sheet').hidden)return;
+  if(isField(e.target)&&!inAppEditor(e.target))return;/* 灵感框、设置框等：保留原生撤销 */
+  e.preventDefault();undo?hUndo():hRedo()});
+document.addEventListener('beforeinput',e=>{if(e.inputType!=='historyUndo'&&e.inputType!=='historyRedo')return;if(!inAppEditor(e.target))return;
+  e.preventDefault();e.inputType==='historyUndo'?hUndo():hRedo()});
 
 /* ======================================================================
    flatten + 结构标签 + 名字推导
@@ -571,6 +649,16 @@ function setNote(idx,body){const e=curItems()[idx],id=noteId(S.act,e.p);const no
   it.body=body;it.updated=now;it.st='todo';it.conflict=undefined;
   if((it.body||'').trim()===(it.oldNote||'').trim())S.items.delete(id);
   saveItem(id);updateBadge()}
+/* ---- 改剧本：删除原句（只限台词数组里的普通台词/旁白；证言、选项、线索等结构节点不能删）---- */
+const delId=(act,p)=>'d-'+act+'-'+hash(p);
+function markDel(idx){const e=curItems()[idx];
+  if(!e||e.x==null||!e.ins){toast('这一项是结构内容（证言 / 选项 / 线索等），不能删，可以用「备注」说明');return}
+  hRec('script');const now=Date.now(),id=delId(S.act,e.p);
+  /* 同一句上未同步的改写 / 备注一并清掉，避免「又改又删」自相矛盾 */
+  for(const x of [editId(S.act,e.p),noteId(S.act,e.p)]){const it=S.items.get(x);if(it&&isPending(it)){S.items.delete(x);saveItem(x,10)}}
+  S.items.set(id,{id,kind:'del',act:S.act,path:e.p,group:e.g,old:e.x,speaker:e.s||'',st:'todo',created:now,updated:now});saveItem(id,10);
+  S.editIdx=null;S.noteOpen=null;S.more=null;stopEditing();renderScript();updateBadge();toast('已标删，同步前可点「恢复」或 ↶ 撤销')}
+function unDel(id){if(!S.items.has(id))return;hRec('script');S.items.delete(id);saveItem(id,10);renderScript();updateBadge();toast('已恢复这句')}
 
 /* ======================================================================
    卡片渲染
@@ -583,7 +671,9 @@ ${opt.orig?`<p class="orig">${esc(opt.orig)}</p>`:''}
 <textarea rows="1" data-k="${key}" data-i="${i}" data-f="text" placeholder="台词……（回车＝接下一句）">${esc(b.text)}</textarea>
 ${typeof b._note==='string'?noteBox(key,i,b._note):''}${moreBar(key,i)}</div>`}
 const noteBox=(key,i,v)=>`<div class="note"><span>注</span><textarea rows="1" data-k="${key}" data-i="${i}" data-f="_note" placeholder="给 AI 或自己的备注（如：这句帮我润色）">${esc(v)}</textarea><button class="mb" data-a="delnote" aria-label="删除备注">×</button></div>`;
-function moreBar(key,i){if(S.more!==key+'|'+i)return '';if(key.startsWith('ed:'))return `<div class="morebar"><button class="btn sm bad" data-a="undo">撤销对这句的修改</button></div>`;
+function moreBar(key,i){if(S.more!==key+'|'+i)return '';
+  if(key.startsWith('ed:')){const e=curItems()?.[+key.slice(3)];
+    return `<div class="morebar"><button class="btn sm" data-a="undo">撤销对这句的修改</button>${e&&e.ins?'<button class="btn sm bad" data-a="markdel">删除这句原文</button>':''}</div>`}
   return `<div class="morebar"><button class="btn sm" data-a="up">上移</button><button class="btn sm" data-a="down">下移</button><button class="btn sm" data-a="ins">下方插一句</button><button class="btn sm bad" data-a="del">删除</button></div>`}
 function blockCard(key,i,b){
   if(b.type==='line'||!b.type)return lineCard(key,i,b);
@@ -629,13 +719,13 @@ function createDraft(title){const id='m'+rid(),fileId=fileIdOf(title);const firs
   S.drafts.set(id,{id,fileId,project,dirty:true,isNew:true,created:Date.now(),updated:Date.now()});S.draftId=id;S.scene=0;ls.set('aster_m_draft',id);ls.set('aster_m_scene',0);
   saveDraft(id,10);updateBadge();return id}
 $('#dnewOk').addEventListener('click',()=>{const title=$('#dnewTitle').value.trim();if(!title){toast('先写个章节标题');return}
-  createDraft(title);$('#dnewForm').hidden=true;$('#dnewTitle').value='';renderWrite();focusAt('d',1)});
+  hRec('draft');createDraft(title);$('#dnewForm').hidden=true;$('#dnewTitle').value='';renderWrite();focusAt('d',1)});
 $('#writeBody').addEventListener('click',e=>{
   const sb=e.target.closest('[data-scene]');
-  if(sb){const p=curDraft().project;if(sb.dataset.scene==='new'){const n=p.scenes.length+1;p.scenes.push({code:`#S1-${n}`,title:'',blocks:[{type:'line',speaker:S.chars.find(c=>c.name!==NARR)?.name||'',text:'',inner:false}]});S.scene=p.scenes.length-1;persist('d')}else S.scene=+sb.dataset.scene;
+  if(sb){const p=curDraft().project;if(sb.dataset.scene==='new'){hRec('draft');const n=p.scenes.length+1;p.scenes.push({code:`#S1-${n}`,title:'',blocks:[{type:'line',speaker:S.chars.find(c=>c.name!==NARR)?.name||'',text:'',inner:false}]});S.scene=p.scenes.length-1;persist('d')}else S.scene=+sb.dataset.scene;
     ls.set('aster_m_scene',S.scene);S.focus=null;renderWrite();return}
   const ad=e.target.closest('[data-add]');
-  if(ad){const L=curScene().blocks,t=ad.dataset.add;let b;
+  if(ad){hRec('draft');const L=curScene().blocks,t=ad.dataset.add;let b;
     if(t==='line'){const lines=L.filter(x=>!x.type||x.type==='line');const last=lines.at(-1);b={type:'line',speaker:last?nextSpeaker(lines,lines.length-1,last.speaker):(S.chars[0]?.name||''),text:'',inner:false}}
     else if(t==='clue'){const cl=curDraft().project.clues?.[0]||S.clues[0];b={type:'clue',clueId:cl?.id||'',action:'add',note:''}}
     else if(t==='choice')b={type:'choice',title:'玩家选择',options:[{label:'',note:''},{label:'',note:''}]};
@@ -643,10 +733,11 @@ $('#writeBody').addEventListener('click',e=>{
     L.push(b);persist('d');renderWrite();focusAt('d',L.length-1);return}
   const a3=e.target.dataset.a3;
   if(a3==='delscene'){if(!e.target.dataset.sure){e.target.dataset.sure=1;e.target.textContent='再点一次确认删除';return}
-    curDraft().project.scenes.splice(S.scene,1);S.scene=Math.max(0,S.scene-1);persist('d');renderWrite();return}
+    hRec('draft');curDraft().project.scenes.splice(S.scene,1);S.scene=Math.max(0,S.scene-1);persist('d');renderWrite();return}
   if(a3==='deldraft'){if(!e.target.dataset.sure){e.target.dataset.sure=1;e.target.textContent='再点一次：从手机上删掉（电脑/GitHub 上的文件不受影响）';return}
-    const id=S.draftId;S.drafts.delete(id);S.draftId=null;saveDraft(id,10);renderWrite();updateBadge();toast('已删除');return}});
+    hRec('draft');const id=S.draftId;S.drafts.delete(id);S.draftId=null;saveDraft(id,10);renderWrite();updateBadge();toast('已删除（可 ↶ 撤销）');return}});
 $('#writeBody').addEventListener('input',e=>{const t=e.target,d=curDraft();if(!d)return;
+  if(t.dataset.sf||t.dataset.pf)hRec('draft',`d|${S.draftId}|${S.scene}|${t.dataset.sf?'sf':'pf'}|${t.dataset.sf||t.dataset.pf}`);
   if(t.dataset.sf){curScene()[t.dataset.sf]=t.value;persist('d');
     if(t.dataset.sf!=='_note'){const b=document.querySelector(`[data-scene="${S.scene}"]`);if(b)b.textContent=(curScene().code||'')+' '+(curScene().title||'')}}
   if(t.dataset.pf){d.project[t.dataset.pf]=t.value;persist('d')}});
@@ -668,8 +759,9 @@ function renderScript(){
       html+=`<div class="tag${e.m.startsWith('↳')?' sub':/^(⚔|❓|证言|选项|🔍 放大找茬 ·)/.test(e.m)?' big':''}${e.z?' z z-'+e.z:''}">${esc(e.m)}</div>`;return}
     if(q&&!(e.x.includes(q)||(e.s||'').includes(q)||(e.n||'').includes(q)))return;
     if(e.g!==last){html+=`<div class="grp">${esc(e.g)}</div>`;last=e.g}n++;
-    const ed=live(editId(S.act,e.p),e),nt=live(noteId(S.act,e.p),e);
-    if(S.editIdx===idx){html+=`<div class="edit-wrap">${lineCard('ed:'+idx,0,editModel(idx),{orig:ed?e.x:''})}<div class="row" style="margin-top:4px">${e.ins?`<button class="btn sm sup" data-a2="insafter" data-idx="${idx}">在后面加台词</button>`:''}<span class="grow"></span><button class="btn sm ghost" data-a2="close">收起</button></div></div>`}
+    const ed=live(editId(S.act,e.p),e),nt=live(noteId(S.act,e.p),e),dl=live(delId(S.act,e.p),e);
+    if(dl){html+=`<div class="dl${e.z?' z z-'+e.z:''}"><span class="sp">${esc(e.s||'')}</span><s>${esc(pure(e.x))}</s><span class="dm">${dl.st==='conflict'?'⚠️冲突':'已标删 · 待同步'}</span><button class="btn sm ghost" data-a2="undel" data-id="${esc(dl.id)}">恢复</button></div>`}
+    else if(S.editIdx===idx){html+=`<div class="edit-wrap">${lineCard('ed:'+idx,0,editModel(idx),{orig:ed?e.x:''})}<div class="row" style="margin-top:4px">${e.ins?`<button class="btn sm sup" data-a2="insafter" data-idx="${idx}">在后面加台词</button>`:''}<span class="grow"></span><button class="btn sm ghost" data-a2="close">收起</button></div></div>`}
     else{const sp=ed?ed.neuSpeaker:e.s,tx=ed?ed.neu:e.x,inner=ed?ed.neuInner:e.i,nv=nt?nt.body:(e.n||'');
       const cf=(ed&&ed.st==='conflict')||(nt&&nt.st==='conflict');
       html+=`<button class="ln${inner?' inner':''}${e.z?' z z-'+e.z:''}" data-ln="${idx}"><span class="sp" style="color:${color(sp)}">${esc(sp||'')}${!sp&&e.k!=='text'?`<span class="k">${esc(e.k)}</span>`:''}</span><span class="tx">${fmtTx(tx)}${ed?'<i class="mk">已改</i>':''}${nt?'<i class="mk">注</i>':''}${cf?'<i class="mk cf">冲突</i>':''}${nv?`<span class="nb">注：${esc(nv)}</span>`:''}</span></button>`}
@@ -685,11 +777,12 @@ $('#lines').addEventListener('click',e=>{
   if(a){const t=a.dataset.a2;
     if(t==='close'){S.editIdx=null;S.noteOpen=null;stopEditing();renderScript()}
     if(t==='insafter')newInsert(+a.dataset.idx);
-    if(t==='delins'){const id=a.dataset.id;S.items.delete(id);saveItem(id,10);stopEditing();renderScript();updateBadge()}
+    if(t==='delins'){const id=a.dataset.id;hRec('script');S.items.delete(id);saveItem(id,10);stopEditing();renderScript();updateBadge()}
+    if(t==='undel')unDel(a.dataset.id);
     return}
   const b=e.target.closest('[data-ln]');if(!b)return;S.editIdx=+b.dataset.ln;S.noteOpen=null;renderScript();focusAt('ed:'+S.editIdx,0)});
 function newInsert(idx){const e=curItems()[idx];if(!e.ins){toast('这个位置不能直接接台词，可以用「备注」说明');return}
-  const m=editModel(idx);const id='l'+rid();const now=Date.now();
+  hRec('script');const m=editModel(idx);const id='l'+rid();const now=Date.now();
   S.items.set(id,{id,kind:'lines',act:S.act,path:e.p,group:e.g,old:e.x,speaker:e.s||'',blocks:[{type:'line',speaker:nextSpeaker(ctxLines(idx),ctxLines(idx).length-1,m.speaker),text:'',inner:false}],st:'todo',created:now,updated:now});
   renderScript();focusAt('ins:'+id,0)}
 
@@ -698,19 +791,21 @@ function newInsert(idx){const e=curItems()[idx];if(!e.ins){toast('这个位置�
    ====================================================================== */
 function blockOf(t){const key=t.dataset.k,i=+t.dataset.i,list=getList(key);return {key,i,list,b:list?.[i]}}
 document.addEventListener('input',e=>{const t=e.target;if(!t.dataset||!t.dataset.k||!t.dataset.f)return;
-  const {key,b}=blockOf(t);if(!b)return;const f=t.dataset.f,v=t.value;
+  const {key,i,b}=blockOf(t);if(!b)return;const f=t.dataset.f,v=t.value;
+  hRec(scopeOf(key),`${key==='d'?'d|'+S.draftId+'|'+S.scene:key.startsWith('ed:')?S.act+'|'+key:key}|${i}|${t.dataset.o??''}|${f}`);
   if(t.tagName==='TEXTAREA')autoH(t);
   if(key.startsWith('ed:')){const idx=+key.slice(3);if(f==='text')setEdit(idx,{neu:v});if(f==='_note')setNote(idx,v)}
   else{if(t.dataset.o!=null)b.options[+t.dataset.o][f]=v;else b[f]=v;persist(key)}
   if(f==='text'&&(b.type==='line'||!b.type)){const c=cntInfo(v),el=t.closest('.blk')?.querySelector('.cnt');if(el){el.className='cnt '+c.cls;el.textContent=c.txt}}});
-document.addEventListener('change',e=>{const t=e.target;if(t.tagName==='SELECT'&&t.dataset.k&&t.dataset.f){const {key,b}=blockOf(t);if(b){b[t.dataset.f]=t.value;persist(key)}}});
+document.addEventListener('change',e=>{const t=e.target;if(t.tagName==='SELECT'&&t.dataset.k&&t.dataset.f){const {key,b}=blockOf(t);if(b){hRec(scopeOf(key));b[t.dataset.f]=t.value;persist(key)}}});
 document.addEventListener('keydown',e=>{if(e.key==='Enter')S.shift=e.shiftKey});
 document.addEventListener('keyup',e=>{if(e.key==='Enter')S.shift=false});
 document.addEventListener('beforeinput',e=>{const t=e.target;if(t.tagName!=='TEXTAREA'||t.dataset.f!=='text'||!t.dataset.k)return;
   const {key,i,list,b}=blockOf(t);if(!b||(b.type&&b.type!=='line'))return;
   if((e.inputType==='insertLineBreak'||e.inputType==='insertParagraph')&&!S.shift){e.preventDefault();addLineAfter(key,i);return}
-  if(e.inputType==='deleteContentBackward'&&t.value===''&&!key.startsWith('ed:')&&list.length>1&&!(b._note||'').trim()){e.preventDefault();list.splice(i,1);persist(key);rerender();focusAt(key,Math.max(0,i-1))}});
+  if(e.inputType==='deleteContentBackward'&&t.value===''&&!key.startsWith('ed:')&&list.length>1&&!(b._note||'').trim()){e.preventDefault();hRec(scopeOf(key));list.splice(i,1);persist(key);rerender();focusAt(key,Math.max(0,i-1))}});
 function addLineAfter(key,i){
+  hRec(scopeOf(key));
   if(key.startsWith('ed:')){const idx=+key.slice(3);const e=curItems()[idx];if(!e.ins){toast('这个位置不能直接接台词，可以用「备注」说明');return}
     const ins=insertsAt(e.p);const m=editModel(idx);
     if(ins.length){const [id,it]=ins[0];const ctx=ctxLines(idx);it.blocks.unshift({type:'line',speaker:nextSpeaker(ctx,ctx.length-1,m.speaker),text:'',inner:false});persist('ins:'+id);rerender();focusAt('ins:'+id,0)}else newInsert(idx);return}
@@ -720,6 +815,8 @@ document.addEventListener('click',e=>{const a=e.target.closest('[data-a]');if(!a
   const key=blk.dataset.k,i=+blk.dataset.i,L=getList(key);if(!L)return;const act=a.dataset.a;
   if(act==='more'){S.more=S.more===key+'|'+i?null:key+'|'+i;rerender();return}
   S.more=null;
+  if(act==='markdel'){markDel(+key.slice(3));return}
+  if(['undo','up','down','del','delnote','addopt','delopt'].includes(act))hRec(scopeOf(key));
   if(act==='undo'){const idx=+key.slice(3),e2=curItems()[idx];setEdit(idx,{neu:e2.x,neuSpeaker:e2.s||'',neuInner:!!e2.i});rerender();return}
   if(act==='up'&&i>0){[L[i-1],L[i]]=[L[i],L[i-1]];persist(key);rerender();return}
   if(act==='down'&&i<L.length-1){[L[i+1],L[i]]=[L[i],L[i+1]];persist(key);rerender();return}
@@ -748,22 +845,24 @@ tb.addEventListener('mousedown',e=>{if(e.target.closest('button'))e.preventDefau
 tb.addEventListener('pointerdown',e=>{if(e.target.closest('.tools button,.chips button')&&e.pointerType==='mouse')e.preventDefault()});
 tb.addEventListener('click',e=>{
   const sp=e.target.closest('[data-sp]'),t=e.target.closest('[data-t]')?.dataset.t;
+  if(t==='undo'){hUndo();return}if(t==='redo'){hRedo();return}
   if(t==='done'||(!S.focus&&!sp&&t)){stopEditing();rerender();return}
   if(!S.focus)return;
   const {key,idx}=S.focus,b=focusedBlock();
   const ta=(S.focus.ta&&document.contains(S.focus.ta)&&S.focus.ta.tagName==='TEXTAREA')?S.focus.ta:document.querySelector(`textarea[data-k="${key}"][data-i="${idx}"][data-f="text"]`);
   const isLine=b&&(!b.type||b.type==='line');
   if(sp){if(!isLine){toast('先点一句台词');return}const name=sp.dataset.sp;
+    hRec(scopeOf(key));
     if(key.startsWith('ed:')){const e2=curItems()[+key.slice(3)];if(!e2.o){toast('这一项没有说话人可改');return}setEdit(+key.slice(3),{neuSpeaker:name})}else{b.speaker=name;persist(key)}
     rerender();focusAt(key,idx);return}
-  if(t==='inner'){if(!isLine)return;let tx=b.text||'',inn=!b.inner;
+  if(t==='inner'){if(!isLine)return;hRec(scopeOf(key));let tx=b.text||'',inn=!b.inner;
     if(inn&&tx&&!tx.startsWith('（'))tx=`（${tx}）`;else if(!inn&&tx.startsWith('（')&&tx.endsWith('）'))tx=tx.slice(1,-1);
     if(key.startsWith('ed:')){if(!curItems()[+key.slice(3)].o){toast('这一项不能标内心');return}setEdit(+key.slice(3),{neuInner:inn,neu:tx})}else{b.inner=inn;b.text=tx;persist(key)}rerender();focusAt(key,idx);return}
-  if(t==='o'||t==='r'){if(!ta)return;const [o,c]=t==='o'?['[[',']]']:['{{','}}'];const s=ta.selectionStart,en=ta.selectionEnd,v=ta.value;
+  if(t==='o'||t==='r'){if(!ta)return;hBreak();const [o,c]=t==='o'?['[[',']]']:['{{','}}'];const s=ta.selectionStart,en=ta.selectionEnd,v=ta.value;
     if(s===en){ta.value=v.slice(0,s)+o+'重点词'+c+v.slice(en);ta.focus();ta.setSelectionRange(s+2,s+5)}else{ta.value=v.slice(0,s)+o+v.slice(s,en)+c+v.slice(en);ta.focus();ta.setSelectionRange(s,en+4)}
     ta.dispatchEvent(new Event('input',{bubbles:true}));return}
-  if(t==='br'){if(!ta)return;const s=ta.selectionStart;ta.value=ta.value.slice(0,s)+'\n'+ta.value.slice(ta.selectionEnd);ta.focus();ta.setSelectionRange(s+1,s+1);ta.dispatchEvent(new Event('input',{bubbles:true}));return}
-  if(t==='note'){if(!b)return;if(key.startsWith('ed:')){const e2=curItems()[+key.slice(3)];if(!e2.o){toast('这一项不能挂备注');return}S.noteOpen=+key.slice(3)}else if(typeof b._note!=='string')b._note='';
+  if(t==='br'){if(!ta)return;hBreak();const s=ta.selectionStart;ta.value=ta.value.slice(0,s)+'\n'+ta.value.slice(ta.selectionEnd);ta.focus();ta.setSelectionRange(s+1,s+1);ta.dispatchEvent(new Event('input',{bubbles:true}));return}
+  if(t==='note'){if(!b)return;if(key.startsWith('ed:')){const e2=curItems()[+key.slice(3)];if(!e2.o){toast('这一项不能挂备注');return}S.noteOpen=+key.slice(3)}else if(typeof b._note!=='string'){hRec(scopeOf(key));b._note=''}
     rerender();focusAt(key,idx,'_note');return}
   if(t==='add'){addLineAfter(key,idx);return}});
 function placeTb(){const vv=window.visualViewport;const kb=vv?Math.max(0,innerHeight-vv.height-vv.offsetTop):0;tb.style.bottom=kb+'px'}
@@ -781,10 +880,11 @@ function itemHTML(it){
   if(it.kind==='edit')main=`<div class="qt">${esc(it.speaker?it.speaker+'：':'')}${fmtTx(it.old)}</div><p class="body">→ ${esc(it.neuSpeaker!==it.speaker?it.neuSpeaker+'：':'')}${fmtTx(it.neu)}${!!it.neuInner!==!!it.inner?(it.neuInner?'（改为内心）':'（取消内心）'):''}</p>`;
   else if(it.kind==='note')main=`<div class="qt">${esc(it.speaker?it.speaker+'：':'')}${fmtTx(it.old)}</div>${it.oldNote?`<p class="body meta">原备注：${esc(it.oldNote)}</p>`:''}<p class="body">${(it.body||'').trim()?'注：'+esc(it.body):'（删除这句的备注）'}</p>`;
   else if(it.kind==='lines')main=`<div class="qt">接在：${fmtTx(it.old)}</div>`+(it.blocks||[]).filter(b=>b.text||b._note).map(b=>`<p class="body"><b style="color:${color(b.speaker)}">${esc(b.speaker)}</b>${b.inner?'（内心）':''}：${fmtTx(b.text)}${b._note?`<br><span class="meta">注：${esc(b._note)}</span>`:''}</p>`).join('');
+  else if(it.kind==='del')main=`<div class="qt" style="text-decoration:line-through">${esc(it.speaker?it.speaker+'：':'')}${fmtTx(it.old)}</div><p class="body">（删除这句原文）</p>`;
   else main=`<p class="body">${esc(it.body)}</p>`;
   const cf=it.st==='conflict';
   return `<div class="item${cf?' conf':''}"><button class="item" style="border:0;padding:0;background:none" data-open="${esc(it.id)}"><span class="tag${it.kind==='idea'?' sup':''}">${KIND[it.kind]||'条目'}</span>${cf?'<span class="tag warn">冲突</span>':''}${it.kind==='idea'&&it.done?'<span class="tag sup">已处理</span>':''}<span class="meta">${esc(where)} · ${day(it.updated||it.created)}</span>${main}</button>
-${cf?`<p class="cfmsg">⚠️ ${esc(it.conflict||'')}${it.remote!=null?`<br>远端现在是：${esc(it.remote)}`:''}</p><div class="row" style="margin-top:6px">${it.remote!=null?`<button class="btn sm" data-cf="rebase" data-id="${esc(it.id)}">以远端为底，下次照我的改</button>`:''}<button class="btn sm ghost bad" data-cf="drop" data-id="${esc(it.id)}">放弃这条</button></div>`:''}</div>`}
+${cf?`<p class="cfmsg">⚠️ ${esc(it.conflict||'')}${it.remote!=null?`<br>远端现在是：${esc(it.remote)}`:''}</p><div class="row" style="margin-top:6px">${it.remote!=null?`<button class="btn sm" data-cf="rebase" data-id="${esc(it.id)}">${it.kind==='del'?'以远端为底，下次照删':'以远端为底，下次照我的改'}</button>`:''}<button class="btn sm ghost bad" data-cf="drop" data-id="${esc(it.id)}">放弃这条</button></div>`:''}</div>`}
 function pendingCount(){return [...S.items.values()].filter(isPending).length+[...S.drafts.values()].filter(d=>d.dirty).length}
 function renderInbox(){
   const all=itemsSorted(),todo=all.filter(isPending),done=all.filter(i=>i.st==='synced');
@@ -796,13 +896,13 @@ function updateBadge(){const n=pendingCount();$('#todoN').textContent=n?n+' 条'
 $('#v-inbox').addEventListener('click',e=>{
   const cf=e.target.closest('[data-cf]');
   if(cf){const id=cf.dataset.id,it=S.items.get(id);if(!it)return;
-    if(cf.dataset.cf==='drop'){if(!cf.dataset.sure){cf.dataset.sure=1;cf.textContent='再点一次确认放弃';return}S.items.delete(id);saveItem(id,10)}
-    else{if(it.remote!=null)it.old=it.remote;it.st='todo';it.conflict=undefined;it.remote=undefined;it.updated=Date.now();saveItem(id,10);toast('已改成以远端为底，下次同步会再套用你的改动')}
+    if(cf.dataset.cf==='drop'){if(!cf.dataset.sure){cf.dataset.sure=1;cf.textContent='再点一次确认放弃';return}hRec('script');S.items.delete(id);saveItem(id,10)}
+    else{hRec('script');if(it.remote!=null)it.old=it.remote;it.st='todo';it.conflict=undefined;it.remote=undefined;it.updated=Date.now();saveItem(id,10);toast('已改成以远端为底，下次同步会再套用你的改动')}
     renderInbox();return}
   const dr=e.target.closest('[data-draft]');if(dr){S.draftId=dr.dataset.draft;S.scene=0;ls.set('aster_m_draft',S.draftId);location.hash='#write';return}
   const b=e.target.closest('[data-open]');if(!b)return;const id=b.dataset.open,it=S.items.get(id);if(!it)return;
   if(it.kind==='idea'){openIdea(id);return}
-  if(S.acts[it.act]){S.act=it.act;S.grp=it.group||'';S.q='';$('#q').value='';const idx=S.acts[it.act].items.findIndex(x=>x.p===it.path);S.editIdx=idx>=0&&it.kind!=='lines'&&isPending(it)?idx:null;location.hash='#script';
+  if(S.acts[it.act]){S.act=it.act;S.grp=it.group||'';S.q='';$('#q').value='';const idx=S.acts[it.act].items.findIndex(x=>x.p===it.path);S.editIdx=idx>=0&&it.kind!=='lines'&&it.kind!=='del'&&isPending(it)?idx:null;location.hash='#script';
     setTimeout(()=>{if(it.kind==='lines'&&isPending(it))focusAt('ins:'+id,0);else if(S.editIdx!=null)focusAt('ed:'+idx,0)},120)}});
 $('#saveIdea').addEventListener('click',()=>{const v=$('#quick').value.trim();if(!v){toast('先写点什么');return}
   const id='i'+rid(),now=Date.now();S.items.set(id,{id,kind:'idea',body:v,where:'',done:false,st:'todo',created:now,updated:now});
@@ -823,6 +923,7 @@ function summary(){const todo=itemsSorted().filter(isPending).reverse();const dd
   todo.forEach((it,n)=>{s+=`\n## ${n+1}. 【${KIND[it.kind]}】${it.st==='conflict'?'⚠️冲突 ':''}${it.act?actTitle(it.act)+' · '+(it.group||'')+'（'+it.act+'.json '+it.path+'）':(it.where?'位置：'+it.where:'')}\n`;
     if(it.kind==='edit')s+=`原：${it.speaker?it.speaker+'：':''}${it.old}\n改：${it.neuSpeaker?it.neuSpeaker+(it.neuInner?'（内心）':'')+'：':''}${it.neu}\n`;
     if(it.kind==='note')s+=`原：${it.speaker?it.speaker+'：':''}${it.old}\n${it.oldNote?'原备注：'+it.oldNote+'\n':''}备注：${(it.body||'').trim()||'（删除）'}\n`;
+    if(it.kind==='del')s+=`删除这句原文：${it.speaker?it.speaker+'：':''}${it.old}\n`;
     if(it.kind==='lines')s+=`插在这句之后：${it.old}\n`+it.blocks.filter(b=>b.text||b._note).map(b=>`${b.speaker}${b.inner?'（内心）':''}：${b.text}${b._note?'\n   → 备注：'+b._note:''}`).join('\n')+'\n';
     if(it.kind==='idea')s+=it.body+(it.where?`\n（位置：${it.where}）`:'')+'\n';
     if(it.st==='conflict')s+=`（冲突：${it.conflict||''}${it.remote!=null?'；远端现为：'+it.remote:''}）\n`});
@@ -944,7 +1045,8 @@ function findUnique(json,text){let hit=null,n=0;
   (function w(v,parts,key){if(n>1)return;if(typeof v==='string'){if(v===text&&!SKIP.has(key)){n++;hit=parts}return}
     if(Array.isArray(v))v.forEach((x,i)=>w(x,[...parts,String(i)],key));else if(v&&typeof v==='object')for(const [a,b] of Object.entries(v))w(b,[...parts,a],a)})(json,[],'');
   return n===1?hit:null}
-/* 插入 n 条后，同一数组里排在后面的指针下标要跟着 +n */
+/* 同一数组里在 idx 处插入 / 删除后，排在 idx 后面的指针下标跟着平移 n（n 可正可负；删除＝-1，删后接新句＝新句数-1）。
+   shifts 必须按实际 splice 的先后顺序传入（applyItems 保证：深层数组先、同一数组大下标先）。 */
 function shiftPath(p,shifts){let parts=parsePtr(p);
   for(const s of shifts){const L=s.arrParts.length;if(parts.length>L&&s.arrParts.every((x,i)=>parts[i]===x)&&/^\d+$/.test(parts[L])&&+parts[L]>s.idx)parts[L]=String(+parts[L]+s.n)}
   return ptr(parts)}
@@ -957,30 +1059,46 @@ function applyItems(act,json,list){
       const alt=findUnique(json,it.old);
       if(alt){parts=alt;cur=it.old;it.path=ptr(alt)}
       else if(typeof cur!=='string'){bad.push([it,'找不到这句了（电脑上可能删掉或挪动了位置）',null]);continue}
-      else{bad.push([it,'远端这句原文已经被改过，没有覆盖',cur]);continue}}
+      else{bad.push([it,'远端这句原文已经被改过，没有'+(it.kind==='del'?'删除':'覆盖'),cur]);continue}}
     todo.push([it,parts])}
-  /* 1) 备注 2) 改写：都只动字符串和所在对象的字段，不影响数组下标 */
-  for(const [it,parts] of todo.filter(([i])=>i.kind==='note')){const parent=getAt(json,parts.slice(0,-1));
+  /* 0) 删除：先校验（必须是台词数组里的普通台词槽位），按「数组 + 下标」登记，真正的 splice 放到最后统一做 */
+  const groups=new Map(),gkey=(arrParts,idx)=>ptr(arrParts)+'#'+idx;
+  const group=(arrParts,idx)=>{const k=gkey(arrParts,idx);if(!groups.has(k))groups.set(k,{arrParts,idx,ins:[],del:null});return groups.get(k)};
+  for(const [it,parts] of todo.filter(([i])=>i.kind==='del')){
+    if(!isLineSlot(json,parts)){bad.push([it,'这个位置不是普通台词（证言 / 选项 / 结构节点），不能删除',null]);continue}
+    const g=group(parts.slice(0,-2),+parts.at(-2));
+    if(g.del){ok.push(it);continue}/* 两条删除指向同一句：删一次即可 */
+    g.del=it;ok.push(it)}
+  const deleted=k=>!!(groups.get(k)&&groups.get(k).del);
+  const doomed=parts=>parts.at(-1)==='text'&&/^\d+$/.test(parts.at(-2)||'')&&deleted(gkey(parts.slice(0,-2),+parts.at(-2)));
+  /* 1) 备注 2) 改写：都只动字符串和所在对象的字段，不影响数组下标；所在句子要被删的就不再套用 */
+  for(const [it,parts] of todo.filter(([i])=>i.kind==='note')){
+    if(doomed(parts)){it.superseded=true;ok.push(it);continue}
+    const parent=getAt(json,parts.slice(0,-1));
     if(!parent||typeof parent!=='object'||Array.isArray(parent)){bad.push([it,'这个位置不能挂备注',null]);continue}
     const body=(it.body||'').trim();if(body)parent._note=body;else delete parent._note;ok.push(it)}
-  for(const [it,parts] of todo.filter(([i])=>i.kind==='edit')){setAt(json,parts,it.neu);const parent=getAt(json,parts.slice(0,-1));
+  for(const [it,parts] of todo.filter(([i])=>i.kind==='edit')){
+    if(doomed(parts)){it.superseded=true;ok.push(it);continue}
+    setAt(json,parts,it.neu);const parent=getAt(json,parts.slice(0,-1));
     if(parent&&typeof parent==='object'&&!Array.isArray(parent)){
       if(it.neuSpeaker&&it.neuSpeaker!==it.speaker){if('from' in parent)parent.from=fromCode(it.neuSpeaker);else parent.speaker=it.neuSpeaker}
       if(!!it.neuInner!==!!it.inner){if(it.neuInner)parent.inner=true;else delete parent.inner}}
     ok.push(it)}
-  /* 3) 插入新台词：先深层数组、同一数组内从大下标到小下标，避免下标错位 */
-  const groups=new Map();
+  /* 3) 插入新台词：和删除按同一个「数组 + 下标」归组 */
   for(const [it,parts] of todo.filter(([i])=>i.kind==='lines')){
     if(!isLineSlot(json,parts)){bad.push([it,'这个位置已经不是台词，不能插入',null]);continue}
-    const arrParts=parts.slice(0,-2),idx=+parts.at(-2),k=ptr(arrParts)+'#'+idx;
-    if(!groups.has(k))groups.set(k,{arrParts,idx,its:[]});groups.get(k).its.push(it)}
+    group(parts.slice(0,-2),+parts.at(-2)).ins.push(it)}
+  /* 4) 统一 splice：深层数组先，同一数组内从大下标到小下标，前面的下标永远不受后面操作影响 */
   const gs=[...groups.values()].sort((a,b)=>b.arrParts.length-a.arrParts.length||b.idx-a.idx);
   for(const g of gs){const arr=getAt(json,g.arrParts);const anchor=arr[g.idx];
-    const nodes=g.its.sort((a,b)=>(a.created||0)-(b.created||0)).flatMap(it=>(it.blocks||[]).filter(b=>(b.text||'').trim()||(b._note||'').trim()).map(b=>makeNode(act,anchor,b)));
-    if(nodes.length){arr.splice(g.idx+1,0,...nodes);shifts.push({arrParts:g.arrParts,idx:g.idx,n:nodes.length})}ok.push(...g.its)}
+    const nodes=g.ins.sort((a,b)=>(a.created||0)-(b.created||0)).flatMap(it=>(it.blocks||[]).filter(b=>(b.text||'').trim()||(b._note||'').trim()).map(b=>makeNode(act,anchor,b)));
+    if(g.del){arr.splice(g.idx,1,...nodes);shifts.push({arrParts:g.arrParts,idx:g.idx,n:nodes.length-1})}
+    else if(nodes.length){arr.splice(g.idx+1,0,...nodes);shifts.push({arrParts:g.arrParts,idx:g.idx,n:nodes.length})}
+    ok.push(...g.ins)}
   return {ok,bad,shifts}}
-function describe(list){const n={edit:0,note:0,lines:0};let nl=0;for(const it of list){n[it.kind]++;if(it.kind==='lines')nl+=(it.blocks||[]).filter(b=>(b.text||'').trim()).length}
-  return [n.edit?`改写${n.edit}`:'',n.note?`备注${n.note}`:'',n.lines?`新台词${nl}句`:''].filter(Boolean).join('·')||'无'}
+function describe(list){const n={edit:0,note:0,lines:0,del:0};let nl=0;
+  for(const it of list){if(it.superseded||!(it.kind in n))continue;n[it.kind]++;if(it.kind==='lines')nl+=(it.blocks||[]).filter(b=>(b.text||'').trim()).length}
+  return [n.edit?`改写${n.edit}`:'',n.del?`删除${n.del}`:'',n.note?`备注${n.note}`:'',n.lines?`新台词${nl}句`:''].filter(Boolean).join('·')||'无'}
 const stamp=()=>{const d=new Date();return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`};
 const canon=v=>hash(JSON.stringify(v));
 
@@ -1015,6 +1133,8 @@ async function doPull(silent){
       S.items.set(x.id,it);await KV.set('item:'+x.id,it);ni++}
     S.meta={at:Date.now(),src:be.name,branch:be===GH?cfg().branch:''};await KV.set('meta',{...S.meta,charsSrc:S.charsSrc});
     rebuild();S.editIdx=null;
+    /* 远端剧本 / 草稿已换成最新：旧的撤销历史对不上了，清掉，避免把拉下来的内容撤回成旧稿 */
+    hClear();
     out.push(`<p class="ok">✅ 已拉取（${esc(be.name)}${be===GH?' · '+esc(cfg().branch):''}）：剧本 ${nAct} 幕，章节草稿 ${nd} 个，灵感 ${ni} 条</p>`);
     const pend=pendingCount();if(pend)out.push(`<p class="meta">手机上 ${pend} 条未同步的改动都还在，没有被覆盖。</p>`);
     if(skipped.length)out.push(`<p class="cf">这些草稿手机上有未同步改动，保留手机版本：${esc(skipped.join('、'))}</p>`);
@@ -1029,7 +1149,7 @@ async function doPull(silent){
 async function doPush(){
   if(S.syncing)return;if(needSetup())return;
   if(navigator.onLine===false&&!lanOn()){toast('现在没网，改动都存在手机里，联网后再点同步');return}
-  const be=backend();lockBtns(true);stopEditing();
+  const be=backend();lockBtns(true);stopEditing();hSeal();
   for(const k of Object.keys(W.t))if(W.t[k]){clearTimeout(W.t[k]);W.t[k]=null;const id=k.slice(k.indexOf(':')+1);const v=k.startsWith('item:')?S.items.get(id):S.drafts.get(id);await (v?KV.set(k,v):KV.del(k)).catch(()=>{});S.busy.delete(k)}
   const okL=[],cfL=[],erL=[];let nOk=0;
   try{
@@ -1083,7 +1203,8 @@ async function doPush(){
     if(erL.length)html.push(`<p class="er">❌ 失败 ${erL.length} 项（改动还在手机里，可以再点一次）</p><ul>${erL.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`);
     showReport(html.join(''));toast(erL.length?'部分失败，详见报告':cfL.length?'同步完成，有冲突要看一下':'同步完成');
   }catch(e){showReport(`<p class="er">❌ 同步失败：${esc(e.message)}</p>`);toast('同步失败')}
-  finally{prog('');lockBtns(false);setSub();renderInbox()}}
+  /* 已经写到 GitHub / 电脑上的改动不能再被撤回成「待同步」，否则下次同步会重复套用：同步有结果就清空历史 */
+  finally{if(okL.length||cfL.length)hClear();prog('');lockBtns(false);setSub();renderInbox()}}
 $('#btnPull').addEventListener('click',()=>{saveCfgFromForm();doPull(false)});
 $('#btnPush').addEventListener('click',()=>{saveCfgFromForm();doPush()});
 
@@ -1116,7 +1237,7 @@ try{const cv=document.createElement('canvas');cv.width=cv.height=180;const g=cv.
       else if(k.startsWith('draft:'))S.drafts.set(k.slice(6),{...v,id:k.slice(6)});
       else if(k==='meta'){S.meta=v;S.charsSrc=v.charsSrc||null}}}
   catch(e){$('#dbBanner').hidden=false;$('#dbBanner').textContent='读取本机存储失败：'+(e&&e.message||'')}
-  rebuild();S.loaded=true;setSub();if(!GH.ready())$('#ghBox').open=true;route();
+  rebuild();S.loaded=true;setSub();if(!GH.ready())$('#ghBox').open=true;route();hBtns();
   /* 局域网直连检测：只在页面从电脑剧本工坊打开时可达 */
   if(/^https?:$/.test(location.protocol)){try{const ctl=new AbortController();const tm=setTimeout(()=>ctl.abort(),2500);
     const r=await fetch('/api/health',{cache:'no-store',signal:ctl.signal});clearTimeout(tm);const j=await r.json().catch(()=>null);
